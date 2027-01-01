@@ -39,6 +39,8 @@ os.environ.setdefault("OMP_NUM_THREADS", "8")  # same CPU budget in every arm
 
 # arm -> environment
 ARMS = {
+    # textbook RAG: the passages reach the LLM whatever their score
+    "nofilter": {"HERMES_CORRECTIVE": "0", "MIN_RERANK_SCORE": "-1000"},
     "plain": {"HERMES_CORRECTIVE": "0"},
     "score": {"HERMES_CORRECTIVE": "1", "HERMES_LLM_GRADER": "0"},
     "llm": {"HERMES_CORRECTIVE": "1", "HERMES_LLM_GRADER": "1"},

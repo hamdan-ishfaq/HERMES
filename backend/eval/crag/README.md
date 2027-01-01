@@ -30,6 +30,7 @@ one index. Thresholds and the choice of grader were made on the tuning split.
 All arms use the same hybrid search, RRF, reranker, top 3 passages and prompts.
 Multi-query expansion and graph search are off.
 
+- **nofilter**: textbook RAG, every top passage reaches the LLM. Added after the first held-out run, to show what the filter alone does; nothing was tuned on it.
 - **plain**: `HERMES_CORRECTIVE=0`. Search, rerank, the existing passage score filter, generate.
 - **score**: grade with the cross-encoder score, one retry, refuse.
 - **llm**: as `score`, but a small LLM grades the unclear scores.
@@ -49,7 +50,7 @@ ollama pull nomic-embed-text && ollama pull llama3.2:3b
 python eval/crag/run_eval.py index
 python eval/crag/run_eval.py retrieve --split tune --arm probe
 python eval/crag/report.py calibrate
-for arm in plain score llm; do
+for arm in nofilter plain score llm; do
   python eval/crag/run_eval.py retrieve --split heldout --arm $arm
   python eval/crag/run_eval.py generate --arm $arm
 done
@@ -57,3 +58,10 @@ python eval/crag/report.py
 ```
 
 Delete `results/` first for a fresh run; finished questions are skipped.
+
+## Notes on this run
+
+- The settings were frozen in a commit before the held-out questions were run.
+- A second retry was tried on 33 tuning questions (`tune_llm_retry2.jsonl`, stopped early). The second rewrite usually repeated the first and changed no decision.
+- The Ollama server was killed once for lack of memory during the `nofilter` answers, which were run last. The run resumed and finished; timings for that arm are the least reliable.
+- Embedded Qdrant (local mode) was used in place of the server.

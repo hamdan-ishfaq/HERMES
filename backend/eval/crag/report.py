@@ -20,7 +20,7 @@ from pathlib import Path
 
 HERE = Path(__file__).parent
 RESULTS = HERE / "results"
-ARM_NAMES = {"plain": "Plain", "score": "Corrective (score)",
+ARM_NAMES = {"nofilter": "Plain, no score filter", "plain": "Plain", "score": "Corrective (score)",
              "llm": "Corrective (score + LLM grader)"}
 ANSWERABLE = ("direct", "reworded", "multipart")
 UNANSWERABLE = ("unanswerable_near", "unanswerable_far")
@@ -126,11 +126,13 @@ def retrieval_section(split: str, qs: dict) -> list[str]:
     head = "| Measure | " + " | ".join(ARM_NAMES[a] for a in arms) + " |"
     rule = "|---" * (len(arms) + 1) + "|"
     out = [head, rule]
-    out.append(row("Retrieval recall: all gold passages found", answerable,
+    out.append(row("Retrieval recall: all gold passages found by search", answerable,
                    lambda r: r["complete"]))
     for c in ANSWERABLE:
         out.append(row(f"- {c}", [i for i in answerable if qs[i]["category"] == c],
                        lambda r: r["complete"]))
+    out.append(row("All gold passages reached the LLM (found and not refused)", answerable,
+                   lambda r: r["complete"] and r["answered"]))
     out.append(row("Wrong refusals (answerable, refused)", answerable,
                    lambda r: not r["answered"]))
     for c in ANSWERABLE:
