@@ -55,8 +55,7 @@ def test_stream_generate_concatenates_tokens():
         patch("src.agents.stream_research.cache_check_node", return_value=miss_state),
         patch("src.agents.stream_research.classify_complexity", return_value="simple"),
         patch("src.agents.stream_research.query_rewrite_node", return_value=rewrite_state),
-        patch("src.agents.stream_research._retrieve_contexts", return_value=[ctx]),
-        patch("src.agents.stream_research._crag_lite_enabled", return_value=False),
+        patch("src.agents.research._retrieve_contexts", return_value=[ctx]),
         patch(
             "src.agents.stream_research.get_completion_stream",
             return_value=iter(["Hel", "lo", "!"]),

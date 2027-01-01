@@ -1,10 +1,10 @@
 """
-Research agent — retrieves relevant contexts and generates a draft answer.
+Research agent — retrieves, grades and retries, then drafts an answer.
 
 What this file does:
-    Queries the shared ``HermesRetriever`` for top passages, filters weak
-    matches by reranker score, builds citations, calls an LLM with the
-    assembled context, and optionally caches the result for simple queries.
+    Holds the corrective retrieval nodes (retrieve, grade, rewrite_retry,
+    refuse) and the generation node, which builds citations, calls an LLM with
+    the graded context and optionally caches the result for simple queries.
 
 Where it sits in the HERMES pipeline:
     Central RAG + generation step after the supervisor. For ``simple``
@@ -23,48 +23,46 @@ import os
 from src.agents.state import ResearchState, Citation
 from src.rag.factory import get_retriever
 from src.rag.context_pack import pack_contexts
+from src.agents.corrective import (
+    corrective_enabled,
+    grade,
+    max_retries,
+    rewrite_query,
+    score_of,
+)
+from src.rag.reranker import rerank
 from src.rag.query_expand import expand_queries, merge_contexts_by_parent
 from src.llm.providers import get_completion, model_map, resolve_complexity
 from src.tools.hybrid_search import hybrid_search
 from src.tools.graph_search import graph_search
 from src.rag.graph_index import graph_enabled
 
-# Minimum cross-encoder relevance score for a context to be kept.
-# ms-marco-MiniLM scores are logits; ~0.0 is borderline, higher is better.
-
-NO_CONTEXT_MSG = "No relevant information found in the knowledge base."
+NO_CONTEXT_MSG = "The documents do not contain the answer to this question."
 
 
 def _min_rerank_score() -> float:
     return float(os.getenv("MIN_RERANK_SCORE", "0.0"))
 
 
-def _grade_score_threshold() -> float:
-    return float(os.getenv("GRADE_SCORE_THRESHOLD", "0.25"))
-
-
-def _crag_lite_enabled() -> bool:
-    return os.getenv("HERMES_CRAG_LITE", "1") != "0"
-
-
 _SOFT_EMPTY_FLOOR = -2.0
 _RETRIEVAL_TOP_K = 10
 
 
-def _score_of(ctx: dict) -> float:
-    return float(ctx.get("reranker_score", ctx.get("score", 0)) or 0)
-
-
 def _filter_by_rerank(contexts: list[dict]) -> list[dict]:
-    """Hard threshold with soft floor: never return empty if top hit ≥ −2.0."""
+    """
+    Hard threshold with soft floor: never return empty if top hit >= -2.0.
+
+    In corrective mode the best passage is always kept, because the grader
+    (not this filter) decides whether the evidence is good enough.
+    """
     threshold = _min_rerank_score()
-    filtered = [c for c in contexts if _score_of(c) >= threshold]
+    filtered = [c for c in contexts if score_of(c) >= threshold]
     if filtered:
         return filtered
     if not contexts:
         return []
-    top = max(contexts, key=_score_of)
-    if _score_of(top) >= _SOFT_EMPTY_FLOOR:
+    top = max(contexts, key=score_of)
+    if corrective_enabled() or score_of(top) >= _SOFT_EMPTY_FLOOR:
         return [top]
     return []
 
@@ -130,102 +128,142 @@ def _retrieve_contexts(
     return pack_contexts(filtered)
 
 
-def _llm_grade_relevant(question: str, contexts: list[dict]) -> bool:
-    """Binary relevance grade using the cheap classify model."""
-    snippets = "\n---\n".join(
-        c.get("context", "")[:400] for c in contexts[:3]
+def _rescore(question: str, contexts: list[dict]) -> list[dict]:
+    """Score passages found by a rewritten query against the real question."""
+    return rerank(question, [dict(c) for c in contexts], top_k=len(contexts))
+
+
+def _question_of(state: ResearchState) -> str:
+    """The standalone question (follow-ups already resolved)."""
+    return state.get("rewritten_query") or state["query"]
+
+
+def _step(name: str, args: dict, summary: str) -> dict:
+    return {"name": name, "args": args, "ok": True, "summary": summary}
+
+
+def retrieve_node(state: ResearchState) -> ResearchState:
+    """Search once; on a retry, add the new passages to the earlier ones."""
+    question = _question_of(state)
+    search_q = state.get("search_query") or question
+    tool_trace = list(state.get("tool_trace") or [])
+    contexts = _retrieve_contexts(search_q, state.get("user_id"), tool_trace)
+
+    if state.get("retries"):
+        # A rewrite can drift, so every new passage must match the real question.
+        if contexts:
+            contexts = _rescore(question, contexts)
+        merged = merge_contexts_by_parent(
+            [state.get("retrieved_contexts") or [], contexts]
+        )
+        contexts = pack_contexts(merged)
+
+    return {**state, "retrieved_contexts": contexts, "tool_trace": tool_trace}
+
+
+def grade_node(state: ResearchState) -> ResearchState:
+    """Set ``verdict`` to answer, retry or refuse."""
+    contexts = state.get("retrieved_contexts") or []
+    if not corrective_enabled():
+        return {**state, "verdict": "answer" if contexts else "refuse"}
+
+    result = grade(_question_of(state), contexts)
+    if result.good:
+        verdict = "answer"
+    elif contexts and state.get("retries", 0) < max_retries():
+        verdict = "retry"
+    else:
+        verdict = "refuse"
+
+    label = "good" if result.good else "weak"
+    trace = list(state.get("tool_trace") or [])
+    trace.append(
+        _step(
+            "grade_retrieval",
+            {"grader": result.grader, "score": result.score},
+            f"{label}: {result.reason}",
+        )
     )
-    prompt = [
-        {
-            "role": "system",
-            "content": (
-                "You grade retrieval quality. Answer only 'yes' or 'no'. "
-                "Say 'yes' if the passages contain information that could "
-                "help answer the question; otherwise say 'no'."
-            ),
-        },
-        {
-            "role": "user",
-            "content": f"Question: {question}\n\nPassages:\n{snippets}\n\nRelevant?",
-        },
-    ]
-    try:
-        verdict = get_completion(prompt, complexity="classify").strip().lower()
-        return verdict.startswith("y")
-    except Exception as e:
-        print(f"[CRAG-lite] grade failed ({e}) — trusting reranker scores")
-        top = max(c.get("reranker_score", c.get("score", 0)) for c in contexts)
-        return top >= _grade_score_threshold()
+    return {**state, "verdict": verdict, "tool_trace": trace}
 
 
-def _passes_relevance_gate(question: str, contexts: list[dict]) -> bool:
-    if not contexts:
-        return False
-    top = max(c.get("reranker_score", c.get("score", 0)) for c in contexts)
-    if top >= _grade_score_threshold():
-        return True
-    if not _crag_lite_enabled():
-        return True
-    return _llm_grade_relevant(question, contexts)
+def rewrite_retry_node(state: ResearchState) -> ResearchState:
+    """Reword the search after a weak grade."""
+    question = _question_of(state)
+    previous = state.get("search_query") or question
+    rewritten = rewrite_query(question, previous)
+    attempt = state.get("retries", 0) + 1
+    trace = list(state.get("tool_trace") or [])
+
+    if rewritten is None:
+        trace.append(_step("rewrite_query", {}, "no new wording found, so no retry"))
+        return {**state, "verdict": "refuse", "tool_trace": trace}
+
+    trace.append(
+        _step(
+            "rewrite_query",
+            {"query": rewritten},
+            f"retry {attempt}/{max_retries()}: searching again for '{rewritten}'",
+        )
+    )
+    return {
+        **state,
+        "search_query": rewritten,
+        "retries": attempt,
+        "verdict": "retry",
+        "tool_trace": trace,
+    }
 
 
-def _rewrite_for_retrieval(question: str) -> str:
-    """One-shot query rewrite when CRAG-lite grade fails."""
-    prompt = [
-        {
-            "role": "system",
-            "content": (
-                "Rewrite the question into a clearer standalone search query "
-                "for a knowledge base. Output ONLY the rewritten query."
-            ),
-        },
-        {"role": "user", "content": question},
-    ]
-    try:
-        rewritten = get_completion(prompt, complexity="classify").strip().strip('"')
-        return rewritten if rewritten and len(rewritten) >= 5 else question
-    except Exception as e:
-        print(f"[CRAG-lite] rewrite failed ({e})")
-        return question
-
-
-def _no_context_result(state: ResearchState, tool_trace: list[dict]) -> ResearchState:
+def refuse_node(state: ResearchState) -> ResearchState:
+    """Say plainly that the documents do not hold the answer. No LLM call."""
+    trace = list(state.get("tool_trace") or [])
+    if corrective_enabled():
+        trace.append(_step("refuse", {}, "no good evidence, so no answer is generated"))
     return {
         **state,
         "retrieved_contexts": [],
         "draft_answer": NO_CONTEXT_MSG,
         "final_answer": NO_CONTEXT_MSG,
         "citations": [],
-        "tool_trace": tool_trace,
+        "tool_trace": trace,
         "next_agent": "END",
         "error": "no_context",
     }
 
 
+def run_retrieval(state: ResearchState) -> ResearchState:
+    """
+    The retrieve -> grade -> rewrite loop without LangGraph.
+
+    Used by streaming and MCP; ``graph.py`` wires the same nodes and routes.
+    """
+    state = grade_node(retrieve_node(state))
+    while state["verdict"] == "retry":
+        state = rewrite_retry_node(state)
+        if state["verdict"] != "retry":
+            break
+        state = grade_node(retrieve_node(state))
+    return state
+
+
 def research_node(state: ResearchState) -> ResearchState:
     """
-    LangGraph node — retrieve passages via hybrid_search tool, generate draft.
+    LangGraph node — generate a draft from graded passages.
+
+    Inside the graph the passages are already graded; a direct call runs the
+    retrieval loop first.
     """
-    print(f"\n[Research] Retrieving for: {state['query'][:60]}...")
+    if not state.get("verdict"):
+        print(f"\n[Research] Retrieving for: {state['query'][:60]}...")
+        state = run_retrieval(state)
+    if state["verdict"] != "answer":
+        return refuse_node(state)
 
     retriever = get_retriever()
-    search_q = state.get("rewritten_query") or state["query"]
     user_id = state.get("user_id")
-    tool_trace: list[dict] = list(state.get("tool_trace") or [])
-
-    contexts = _retrieve_contexts(search_q, user_id, tool_trace)
-
-    if not contexts:
-        return _no_context_result(state, tool_trace)
-
-    if _crag_lite_enabled() and not _passes_relevance_gate(state["query"], contexts):
-        print("[CRAG-lite] low relevance — rewrite + one retry")
-        retry_q = _rewrite_for_retrieval(search_q)
-        retry_contexts = _retrieve_contexts(retry_q, user_id, tool_trace)
-        if retry_contexts and _passes_relevance_gate(state["query"], retry_contexts):
-            contexts = retry_contexts
-        else:
-            return _no_context_result(state, tool_trace)
+    contexts = state["retrieved_contexts"]
+    tool_trace = state.get("tool_trace") or []
 
     citations: list[Citation] = [
         {

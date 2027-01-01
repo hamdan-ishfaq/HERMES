@@ -33,10 +33,15 @@ COLLECTION_NAME = "hermes_docs"
 
 class HermesRetriever:
     def __init__(self, use_cache: bool = True, use_reranker: bool = True):
-        self.client = QdrantClient(
-            url=os.getenv("QDRANT_URL"),
-            api_key=os.getenv("QDRANT_API_KEY"),
-        )
+        local_path = os.getenv("QDRANT_PATH")
+        if local_path:
+            # Embedded Qdrant for evaluation and small local use: no server.
+            self.client = QdrantClient(path=local_path)
+        else:
+            self.client = QdrantClient(
+                url=os.getenv("QDRANT_URL"),
+                api_key=os.getenv("QDRANT_API_KEY"),
+            )
         self.chunker = build_chunker()
         self._parent_store: dict[str, ParentChunk] = {}
         self.use_cache = use_cache
