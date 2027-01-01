@@ -35,6 +35,7 @@ os.environ.setdefault(
 os.environ["HERMES_MULTI_QUERY"] = "0"  # same single query in every arm
 os.environ["HERMES_GRAPH_RAG"] = "0"
 os.environ["CONTEXT_PACK_TOP_K"] = "3"
+os.environ.setdefault("OMP_NUM_THREADS", "8")  # same CPU budget in every arm
 
 # arm -> environment
 ARMS = {

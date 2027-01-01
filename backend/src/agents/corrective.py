@@ -21,9 +21,9 @@ from dataclasses import dataclass
 
 from src.llm.providers import get_completion
 
-DEFAULT_THRESHOLD = 0.0
-DEFAULT_LOW = -2.0
-DEFAULT_HIGH = 4.0
+DEFAULT_THRESHOLD = -2.0
+DEFAULT_LOW = -3.5
+DEFAULT_HIGH = 7.0
 DEFAULT_MAX_RETRIES = 1
 RETRY_CAP = 2
 
