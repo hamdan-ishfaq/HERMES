@@ -162,7 +162,7 @@ if __name__ == "__main__":
     stats = ingest_pdf(pdf_path, retriever)
 
     # Ask a question about it
-    print(f"\n--- Test Query ---")
+    print("\n--- Test Query ---")
     results = retriever.query("What is this document about?", top_k=3)
 
     for i, r in enumerate(results):

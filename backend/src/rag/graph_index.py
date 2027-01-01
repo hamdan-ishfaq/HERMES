@@ -11,8 +11,8 @@ import os
 import re
 from contextlib import contextmanager
 
-from sqlalchemy import Column, DateTime, Integer, String, Text, create_engine, select
-from sqlalchemy.orm import DeclarativeBase, Session, sessionmaker
+from sqlalchemy import Column, Integer, String, Text, create_engine, select
+from sqlalchemy.orm import DeclarativeBase, sessionmaker
 
 from src.llm.providers import get_completion
 

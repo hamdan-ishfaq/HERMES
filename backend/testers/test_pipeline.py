@@ -152,7 +152,7 @@ class TestRetrieval:
             assert top_score < 2.0, (
                 f"Expected low score for irrelevant query, got {top_score}"
             )
-        print(f"\n  ✓ Irrelevant query scored low as expected")
+        print("\n  ✓ Irrelevant query scored low as expected")
 
     def test_06_hybrid_search_citations_have_metadata(self, clean_retriever):
         """Every result must have source and page_num in metadata."""
@@ -161,7 +161,7 @@ class TestRetrieval:
         for r in results:
             assert "source" in r["metadata"], "Missing source in metadata"
             assert "page_num" in r["metadata"], "Missing page_num in metadata"
-        print(f"\n  ✓ All results have source and page_num metadata")
+        print("\n  ✓ All results have source and page_num metadata")
 
 
 class TestSemanticCache:
@@ -186,7 +186,7 @@ class TestSemanticCache:
         hit = cache.get("What is retrieval augmented generation?")
         assert hit is not None, "Expected cache hit on exact query"
         assert hit["cache_hit"] is True
-        print(f"\n  ✓ Cache miss → store → hit working")
+        print("\n  ✓ Cache miss → store → hit working")
 
     def test_08_cache_paraphrase_hit(self, redis_client):
         """Semantically similar but differently worded query must hit cache."""
