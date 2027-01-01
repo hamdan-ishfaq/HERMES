@@ -50,7 +50,18 @@ def test_good_passages_answer_without_any_llm_call():
     llm.assert_not_called()
 
 
-def test_weak_then_good_retries_once_and_rescores_against_the_question():
+def test_weak_passages_refuse_without_retry_by_default():
+    search = MagicMock(return_value=[_ctx(-5.0)])
+    with patch("src.agents.research.hybrid_search", search), \
+         patch("src.agents.corrective.get_completion") as llm:
+        out = run_retrieval(_state())
+    assert out["verdict"] == "refuse"
+    assert search.call_count == 1
+    llm.assert_not_called()
+
+
+def test_weak_then_good_retries_once_and_rescores_against_the_question(monkeypatch):
+    monkeypatch.setenv("HERMES_MAX_RETRIES", "1")
     search = MagicMock(side_effect=[[_ctx(-5.0, "p1", "weak")], [_ctx(-1.0, "p2", "new")]])
     rescored = [_ctx(3.0, "p2", "new")]
     with patch("src.agents.research.hybrid_search", search), \
@@ -79,7 +90,8 @@ def test_retry_limit(monkeypatch, limit, searches):
 
 
 @pytest.mark.parametrize("reply", ["When did it open?", "", "ok"])
-def test_rewrite_without_new_wording_does_not_search_again(reply):
+def test_rewrite_without_new_wording_does_not_search_again(monkeypatch, reply):
+    monkeypatch.setenv("HERMES_MAX_RETRIES", "1")
     search = MagicMock(return_value=[_ctx(-5.0)])
     with patch("src.agents.research.hybrid_search", search), \
          patch("src.agents.corrective.get_completion", return_value=reply):
@@ -88,7 +100,8 @@ def test_rewrite_without_new_wording_does_not_search_again(reply):
     assert search.call_count == 1
 
 
-def test_empty_search_refuses_without_retry():
+def test_empty_search_refuses_without_retry(monkeypatch):
+    monkeypatch.setenv("HERMES_MAX_RETRIES", "1")
     with patch("src.agents.research.hybrid_search", return_value=[]), \
          patch("src.agents.corrective.get_completion") as llm:
         out = run_retrieval(_state())
@@ -142,7 +155,8 @@ def _run_graph(search, complete):
         )
 
 
-def test_graph_retries_then_refuses_without_generating():
+def test_graph_retries_then_refuses_without_generating(monkeypatch):
+    monkeypatch.setenv("HERMES_MAX_RETRIES", "1")
     complete = MagicMock()
     search = MagicMock(return_value=[_ctx(-5.0)])
     out = _run_graph(search, complete)
@@ -161,7 +175,8 @@ def test_graph_answers_from_good_passages():
     json.dumps(out["tool_trace"])  # the API returns the trace as JSON
 
 
-def test_stream_refusal_carries_the_retry_steps():
+def test_stream_refusal_carries_the_retry_steps(monkeypatch):
+    monkeypatch.setenv("HERMES_MAX_RETRIES", "1")
     retriever = MagicMock()
     retriever.use_cache = False
     with patch("src.agents.cache_check.get_retriever", return_value=retriever), \

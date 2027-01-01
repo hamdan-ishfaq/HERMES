@@ -32,7 +32,7 @@ Multi-query expansion and graph search are off.
 
 - **nofilter**: textbook RAG, every top passage reaches the LLM. Added after the first held-out run, to show what the filter alone does; nothing was tuned on it.
 - **plain**: `HERMES_CORRECTIVE=0`. Search, rerank, the existing passage score filter, generate.
-- **score**: grade with the cross-encoder score, one retry, refuse.
+- **score**: grade with the cross-encoder score, one retry, refuse. The app ships with this grader and no retry, because the retry changed no decision.
 - **llm**: as `score`, but a small LLM grades the unclear scores.
 
 ## Measures

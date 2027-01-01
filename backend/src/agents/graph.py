@@ -5,7 +5,7 @@ Graph structure:
   START → cache_check → [END on hit | supervisor]
           supervisor → query_rewrite → retrieve → grade
           grade → research_agent → [END or synthesis_agent] → END
-          grade → rewrite_retry → retrieve   (weak passages, 1-2 times at most)
+          grade → rewrite_retry → retrieve   (weak passages; off by default, at most 2)
           grade → refuse → END               (still weak)
 """
 

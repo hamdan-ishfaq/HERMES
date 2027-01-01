@@ -24,7 +24,7 @@ from src.llm.providers import get_completion
 DEFAULT_THRESHOLD = -2.0
 DEFAULT_LOW = -3.5
 DEFAULT_HIGH = 7.0
-DEFAULT_MAX_RETRIES = 1
+DEFAULT_MAX_RETRIES = 0  # one retry rescued 0 of 49 held-out questions (eval/crag)
 RETRY_CAP = 2
 
 

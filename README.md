@@ -1,6 +1,6 @@
 # Hermes — Corrective RAG Research Assistant
 
-> Questions over PDFs, web pages and YouTube transcripts. Hybrid dense + BM25 retrieval with Reciprocal Rank Fusion and cross-encoder reranking, then a check on the evidence: a LangGraph loop grades the passages, searches again with new wording when they are weak, and otherwise says the documents do not contain the answer.
+> Questions over PDFs, web pages and YouTube transcripts. Hybrid dense + BM25 retrieval with Reciprocal Rank Fusion and cross-encoder reranking, then a check on the evidence: a LangGraph step grades the passages and, when they are weak, says the documents do not contain the answer.
 
 ![React](https://img.shields.io/badge/React-20232A?style=for-the-badge&logo=react&logoColor=61DAFB)
 ![FastAPI](https://img.shields.io/badge/FastAPI-005571?style=for-the-badge&logo=fastapi)
@@ -13,7 +13,7 @@
 ## At a glance
 
 - **What:** ask questions over your own PDFs, web pages and YouTube transcripts; answers cite the page, URL or video timestamp they came from.
-- **Measured:** corrective against plain RAG on 300 held-out public questions. The score gate cuts wrong answers compared with no gate; the search-again retry did not help, and most on-topic questions the documents cannot answer still get through. [Results and limits](#corrective-rag).
+- **Measured:** corrective against plain RAG on 300 held-out public questions. The score gate cuts wrong answers compared with no gate; the search-again retry did not help, so it is off by default, and most on-topic questions the documents cannot answer still get through. [Results and limits](#corrective-rag).
 - **Stack:** FastAPI, LangGraph, Qdrant (dense + BM25 hybrid search with RRF), cross-encoder reranking, Redis semantic cache, Postgres, React, RAGAS.
 - **Run it:** `docker compose up -d postgres redis qdrant`, have an Ollama server running, then follow [Setup](#setup).
 - **Limits:** corrective retrieval is a filter on weak evidence, not a hallucination check. The older 20-question RAGAS set was written for this repo. Not a production deployment.
@@ -25,7 +25,7 @@
 - **Ingest** PDFs, web pages, and YouTube transcripts into a hybrid vector store.
 - **Ask** natural-language questions and get answers grounded in the ingested sources, with citation cards that link back to the page, URL, or video timestamp.
 - **Retrieve** with hybrid dense + sparse search, fuse with RRF, and rerank with a cross-encoder before any LLM call.
-- **Grade** the passages before generating; rewrite and search again once when they are weak, else refuse.
+- **Grade** the passages before generating; refuse when they are weak. Searching again with new wording is optional.
 - **Cache** semantically similar questions to skip the pipeline on repeats.
 - **Track** answer quality with RAGAS (faithfulness, answer relevancy, context precision/recall).
 - **Multi-turn memory:** last N turns in Postgres feed a query-rewrite step so follow-ups retrieve with prior entities (not long-term user profiles). Disable with `HERMES_MULTI_TURN=0`.
@@ -58,7 +58,7 @@ flowchart TD
     end
 
     Parent --> Grade{grade<br>good enough?}
-    Grade -->|weak, retry left| Retry[rewrite_retry<br>new wording] --> Research
+    Grade -->|weak, retry left| Retry[rewrite_retry<br>new wording, optional] --> Research
     Grade -->|still weak| Refuse[refuse<br>not in the documents] --> UI
     Grade -->|good| Draft[research_agent<br>draft answer + citations]
     Draft -->|simple| UI
@@ -143,8 +143,8 @@ The HTTP server exposes only `hermes_search`, refuses to start without a token (
 After reranking, the graph asks whether the best passage is good enough (`backend/src/agents/corrective.py`):
 
 1. **Grade** with the cross-encoder score the reranker already produced (no extra model call). Below `-2.0` is weak.
-2. **Retry** once when weak: a small LLM rewords the question, HERMES searches again, and new passages are scored against the original question, so a rewrite that drifts cannot pass.
-3. **Refuse** if still weak: "The documents do not contain the answer to this question." No LLM call, no web search.
+2. **Retry**, off by default (`HERMES_MAX_RETRIES=1` or `2` turns it on): a small LLM rewords the question, HERMES searches again, and new passages are scored against the original question, so a rewrite that drifts cannot pass.
+3. **Refuse** if weak: "The documents do not contain the answer to this question." No LLM call, no web search.
 
 Every step appears in `tool_trace` in the API and under "Retrieval steps" in the UI. `HERMES_CORRECTIVE=0` runs plain RAG with the same code. `HERMES_LLM_GRADER=1` also asks the small LLM about unclear scores. Settings are in `backend/.env.example`.
 
@@ -156,7 +156,7 @@ The thresholds are calibrated for the default `ms-marco-MiniLM-L-6-v2` reranker.
 
 **Plain** below means hybrid search, rerank and the passage score filter (`MIN_RERANK_SCORE`, with a floor at -2.0 below which nothing is kept). **No filter** is textbook RAG without that filter; it was added after the first held-out run to show what the filter does.
 
-| Retrieval and refusal, n=300 | No filter | Plain | Corrective (default) | Corrective + LLM grader |
+| Retrieval and refusal, n=300 | No filter | Plain | Corrective + 1 retry | Corrective + LLM grader + 1 retry |
 |---|---|---|---|---|
 | All gold passages found and passed on (n=190) | 89.5% (84-93) | 83.2% (77-88) | 83.2% (77-88) | 61.1% (54-68) |
 | Wrong refusals (n=190) | 0.0% (0-2) | 1.1% (0-4) | 1.1% (0-4) | 33.2% (27-40) |
@@ -165,7 +165,7 @@ The thresholds are calibrated for the default `ms-marco-MiniLM-L-6-v2` reranker.
 | Extra LLM calls per question | 0 | 0 | 0.17 | 1.57 |
 | Retrieval seconds, mean / 95th percentile | 1.02 / 1.26 | 0.99 / 1.24 | 1.20 / 2.42 | 1.81 / 2.87 |
 
-| Generated answers, sample of 120 | No filter | Plain | Corrective (default) | Corrective + LLM grader |
+| Generated answers, sample of 120 | No filter | Plain | Corrective + 1 retry | Corrective + LLM grader + 1 retry |
 |---|---|---|---|---|
 | Answerable: correct (n=72) | 83.3% (73-90) | 76.4% (65-85) | 76.4% (65-85) | 55.6% (44-66) |
 | Unanswerable: refused (n=48) | 37.5% (25-52) | 70.8% (57-82) | 70.8% (57-82) | 81.2% (68-90) |
@@ -175,7 +175,7 @@ The thresholds are calibrated for the default `ms-marco-MiniLM-L-6-v2` reranker.
 What this shows:
 
 - **The score gate is what helps.** Against no filter, wrong answers fall by 10.8 points (paired 95% interval 3.3 to 19.2), at a possible cost in correct answers (6.9 points, interval 0 to 15.3).
-- **The retry did not help.** The default mode retried 49 held-out questions (and 27 tuning questions) and not one passed the grade afterwards. Its answers are identical to plain, which gates on the same score. It adds latency and model calls for no gain here.
+- **The retry did not help.** With one retry allowed, it searched again for 49 held-out questions (and 27 tuning questions) and not one passed the grade afterwards. Its answers are identical to plain, which gates on the same score. It added latency and model calls for no gain, so the default is now no retry. That default was chosen from these held-out results, and the no-retry mode was not run as its own column: since no retry changed a decision, its answers would match the "1 retry" column.
 - **The score grader misses on-topic unanswerable questions.** A passage on the right subject scores high whether or not it states the answer.
 - **The LLM grader is a trade, not a win, so it is off.** It catches most of those questions and gives the fewest wrong answers, but with a 3B model it wrongly refuses a third of answerable questions, including 31 of 50 multi-part ones.
 - **Multi-part questions are the weak spot.** The score filter drops the second passage often: all gold passages arrive for 48% of them with it and 62% without. The grader also looks only at the best score, so it cannot see that half is missing.
@@ -302,4 +302,4 @@ hermes/
 
 ## Scope
 
-Corrective retrieval is the agentic part of this project: the graph decides, from what it retrieved, whether to answer, search again or refuse. It does not plan tool use beyond that. Intentionally **not** included: a Self-RAG check of the answer against its evidence, web search fallback, long-term user profiles, RBAC/SSO/SCIM, and competing with enterprise legal platforms. Workspace-scoped KB filtering is not a full RBAC platform.
+Corrective retrieval is the agentic part of this project: the graph decides, from what it retrieved, whether to answer or refuse (or search again, if that is turned on). It does not plan tool use beyond that. Intentionally **not** included: a Self-RAG check of the answer against its evidence, web search fallback, long-term user profiles, RBAC/SSO/SCIM, and competing with enterprise legal platforms. Workspace-scoped KB filtering is not a full RBAC platform.

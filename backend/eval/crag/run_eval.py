@@ -42,8 +42,10 @@ ARMS = {
     # textbook RAG: the passages reach the LLM whatever their score
     "nofilter": {"HERMES_CORRECTIVE": "0", "MIN_RERANK_SCORE": "-1000"},
     "plain": {"HERMES_CORRECTIVE": "0"},
-    "score": {"HERMES_CORRECTIVE": "1", "HERMES_LLM_GRADER": "0"},
-    "llm": {"HERMES_CORRECTIVE": "1", "HERMES_LLM_GRADER": "1"},
+    "score": {"HERMES_CORRECTIVE": "1", "HERMES_LLM_GRADER": "0",
+              "HERMES_MAX_RETRIES": "1"},
+    "llm": {"HERMES_CORRECTIVE": "1", "HERMES_LLM_GRADER": "1",
+            "HERMES_MAX_RETRIES": "1"},
     # Records the first search's best score, for calibrating thresholds.
     "probe": {"HERMES_CORRECTIVE": "1", "HERMES_LLM_GRADER": "0",
               "HERMES_MAX_RETRIES": "0", "GRADE_SCORE_THRESHOLD": "-1000"},
