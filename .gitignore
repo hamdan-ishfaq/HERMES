@@ -7,3 +7,6 @@ backend/.env
 dist/
 .DS_Store
 backend/.venv/
+
+# Dependencies
+node_modules/

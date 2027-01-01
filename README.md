@@ -10,18 +10,12 @@
 
 ---
 
-## Portfolio positioning
+## At a glance
 
-HERMES is the **Applied AI / agentic RAG** portfolio star (foundation-model stack, hybrid retrieval, LangGraph agents, semantic cache, honest RAGAS).
-
-**Suggested CV order**
-
-- Applied AI / Optimization (BMW-adjacent): HaulRank → **HERMES** → JurisGuard (1–2 bullets) → TALASH
-- Agentic systems: NEXUS → **HERMES** (expanded) → JurisGuard (short) → HaulRank
-
-**Not claimed here:** SSO/SCIM/WORM legal platforms, multi-tenant production SaaS, or user-profile personalization (see NEXUS). JurisGuard remains a supporting on-prem / air-gap story elsewhere — not this repo’s lead claim.
-
-See [`docs/CV_BULLETS.md`](docs/CV_BULLETS.md) for ready-to-paste CV lines.
+- **What:** ask questions over your own PDFs, web pages and YouTube transcripts; answers cite the page, URL or video timestamp they came from.
+- **Stack:** FastAPI, LangGraph, Qdrant (dense + BM25 hybrid search with RRF), cross-encoder reranking, Redis semantic cache, Postgres, React, RAGAS.
+- **Run it:** `docker compose up -d postgres redis qdrant`, have an Ollama server running, then follow [Setup](#setup).
+- **Limits:** the 20-question eval set was built for this repo's own test knowledge base, so its scores describe that set only. The MCP tool has no JWT and is for local use. Not a production deployment.
 
 ---
 
@@ -109,14 +103,14 @@ cd backend && uv run python -m src.mcp.server
 
 ## Evaluation (RAGAS)
 
-Quality is measured with RAGAS using a local Ollama judge (`llama3.1:8b`) over a golden Q&A set. Latest run (`backend/eval_report.json`, 10 questions):
+Quality is measured with RAGAS over a golden Q&A set written for this repo's own test knowledge base, so treat the scores as a smoke test. Latest run (`backend/eval_report.json`, `clean_slate_winning` config, 20 questions, judge: Gemini 2.5 Flash Lite through OpenRouter):
 
 | Metric | Score |
 |---|---|
-| Faithfulness | 0.75 |
-| Answer relevancy | 0.72 |
-| Context precision | 0.72 |
-| Context recall | 0.81 |
+| Faithfulness | 1.00 |
+| Answer relevancy | 0.87 |
+| Context precision | 0.83 |
+| Context recall | 1.00 |
 
 Run an evaluation:
 
