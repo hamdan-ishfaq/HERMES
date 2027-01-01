@@ -9,6 +9,8 @@
 
 ---
 
+> Note: the CRAG-lite notes below describe the earlier run. Corrective retrieval is now part of the graph and measured separately in `backend/eval/crag/`.
+
 ## Next-agent status (read this first)
 
 | Item | State |

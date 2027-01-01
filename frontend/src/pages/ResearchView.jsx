@@ -60,7 +60,7 @@ function ToolTrace({ tools }) {
     <details className="mt-3 w-full text-xs text-zinc-500">
       <summary className="cursor-pointer flex items-center gap-1.5 text-zinc-400 hover:text-zinc-300 px-1">
         <Wrench className="w-3 h-3" />
-        Tools used ({tools.length})
+        Retrieval steps ({tools.length})
       </summary>
       <ul className="mt-2 space-y-1 pl-4 border-l border-white/10">
         {tools.map((t, i) => (

@@ -8,12 +8,7 @@ from __future__ import annotations
 
 from src.agents.cache_check import cache_check_node
 from src.agents.query_rewrite import query_rewrite_node
-from src.agents.research import (
-    _passes_relevance_gate,
-    _retrieve_contexts,
-    _rewrite_for_retrieval,
-    _crag_lite_enabled,
-)
+from src.agents.research import refuse_node, run_retrieval
 from src.agents.state import Citation, ResearchState
 from src.agents.supervisor import classify_complexity
 from src.llm.providers import get_completion, get_completion_stream, model_map, resolve_complexity
@@ -86,6 +81,9 @@ def iter_research_events(
         "final_answer": "",
         "messages": messages,
         "rewritten_query": "",
+        "search_query": "",
+        "retries": 0,
+        "verdict": "",
         "tool_trace": [],
         "user_id": user_id,
         "cache_hit": False,
@@ -119,19 +117,19 @@ def iter_research_events(
         state["query_complexity"] = complexity
         state = query_rewrite_node(state)
 
-        search_q = state.get("rewritten_query") or query
-        tool_trace: list[dict] = []
-        contexts = _retrieve_contexts(search_q, user_id, tool_trace)
+        state = run_retrieval(state)
+        search_q = state.get("search_query") or state.get("rewritten_query") or query
 
-        if not contexts:
-            answer = "No relevant information found in the knowledge base."
+        if state["verdict"] != "answer":
+            state = refuse_node(state)
+            answer = state["final_answer"]
             yield ("token", {"text": answer})
             yield (
                 "done",
                 {
                     "answer": answer,
                     "citations": [],
-                    "tool_trace": tool_trace,
+                    "tool_trace": state["tool_trace"],
                     "cache_hit": False,
                     "session_id": session_id,
                     "model_used": "",
@@ -140,27 +138,8 @@ def iter_research_events(
             )
             return
 
-        if _crag_lite_enabled() and not _passes_relevance_gate(query, contexts):
-            retry_q = _rewrite_for_retrieval(search_q)
-            retry_contexts = _retrieve_contexts(retry_q, user_id, tool_trace)
-            if retry_contexts and _passes_relevance_gate(query, retry_contexts):
-                contexts = retry_contexts
-            else:
-                answer = "No relevant information found in the knowledge base."
-                yield ("token", {"text": answer})
-                yield (
-                    "done",
-                    {
-                        "answer": answer,
-                        "citations": [],
-                        "tool_trace": tool_trace,
-                        "cache_hit": False,
-                        "session_id": session_id,
-                        "model_used": "",
-                        "rewritten_query": retry_q,
-                    },
-                )
-                return
+        contexts = state["retrieved_contexts"]
+        tool_trace = state["tool_trace"]
 
         citations: list[Citation] = [
             {

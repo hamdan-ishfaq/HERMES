@@ -1,4 +1,5 @@
-import json, os
+import json
+import os
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select, func
@@ -75,7 +76,7 @@ async def eval_dashboard(
 ):
     total = await db.execute(select(func.count()).select_from(QueryLog))
     cache_hits = await db.execute(
-        select(func.count()).select_from(QueryLog).where(QueryLog.cache_hit == True)
+        select(func.count()).select_from(QueryLog).where(QueryLog.cache_hit.is_(True))
     )
     total_count = total.scalar() or 0
     hits_count = cache_hits.scalar() or 0

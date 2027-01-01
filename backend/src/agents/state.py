@@ -68,6 +68,11 @@ class ResearchState(TypedDict):
     messages: list[dict]
     rewritten_query: str
 
+    # Corrective retrieval
+    search_query: str            # wording used by the latest retry
+    retries: int
+    verdict: str                 # "" | "answer" | "retry" | "refuse"
+
     # Tool calling (HE-7) — list of {name, args, ok, summary}
     tool_trace: list[dict]
 

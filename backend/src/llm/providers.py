@@ -55,7 +55,12 @@ def model_map() -> dict[str, str]:
                 "openrouter/meta-llama/llama-3.2-3b-instruct",
             ),
         }
-    return MODEL_MAP_OLLAMA
+    models = dict(MODEL_MAP_OLLAMA)
+    for tier in ("simple", "complex", "classify"):
+        override = os.getenv(f"OLLAMA_MODEL_{tier.upper()}")
+        if override:
+            models[tier] = override
+    return models
 
 
 def _completion_kwargs(model: str, *, stream: bool = False) -> dict:
@@ -83,7 +88,10 @@ def get_completion(messages: list[dict], complexity: str = "simple") -> str:
     model = models.get(resolved, models["simple"])
     if os.getenv("LLM_PROVIDER", "ollama").strip().lower() == "openrouter":
         litellm.fallbacks = []
-    response = litellm.completion(messages=messages, **_completion_kwargs(model))
+    kwargs = _completion_kwargs(model)
+    if complexity == "classify":
+        kwargs["temperature"] = 0  # grading and rewrites should be repeatable
+    response = litellm.completion(messages=messages, **kwargs)
     return response.choices[0].message.content
 
 

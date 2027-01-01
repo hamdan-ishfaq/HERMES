@@ -1,6 +1,5 @@
 """Unit tests for EVAL_ADMIN_EMAILS guard on POST /api/eval/run."""
 
-import os
 from unittest.mock import patch
 
 import pytest
