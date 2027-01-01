@@ -199,6 +199,15 @@ def build_http_app():
     return BearerAuth(server.streamable_http_app(), token)
 
 
+def _warm_up() -> None:
+    """Load the models before the first request: a cold search can outlast a client timeout."""
+    try:
+        with contextlib.redirect_stdout(sys.stderr):
+            run_retrieval(_search_state("warm up", _mcp_user_id()))
+    except Exception as e:
+        print(f"[MCP] warm-up failed: {e}", file=sys.stderr)
+
+
 def main() -> None:
     if "--http" not in sys.argv:
         mcp.run(transport="stdio")
@@ -206,8 +215,10 @@ def main() -> None:
 
     import uvicorn
 
+    app = build_http_app()
+    _warm_up()
     uvicorn.run(
-        build_http_app(),
+        app,
         host=os.getenv("HERMES_MCP_HOST", "127.0.0.1"),
         port=int(os.getenv("HERMES_MCP_PORT", "8765")),
     )
