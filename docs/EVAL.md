@@ -26,7 +26,7 @@ Env levers tracked in `eval_report.json`:
 | `MIN_RERANK_SCORE` | 0.0 | Post-rerank filter (soft floor −2.0 if empty) |
 | `RETRIEVAL_CANDIDATES` | 50 | Hybrid search candidate pool |
 | `HERMES_MULTI_QUERY` | 1 | Multi-query paraphrase retrieval |
-| `HERMES_CRAG_LITE` | 0 | Pre-gen relevance grade + 1 retry |
+| `HERMES_CRAG_LITE` | 0 | Old name; `0` still turns corrective retrieval off (see `HERMES_CORRECTIVE`) |
 | `CONTEXT_PACK_TOP_K` | 5 | Dedup cap before LLM |
 | `HERMES_SIMPLE_MODEL` | complex | Route simple path to complex model |
 | `CHUNK_STRATEGY` | fixed_large | Parent 1200/120, child 150/50 |
