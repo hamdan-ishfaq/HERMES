@@ -12,7 +12,7 @@ This is the difference between:
 
 import os
 import json
-import hashlib
+import time
 import httpx
 from dotenv import load_dotenv
 
@@ -20,6 +20,7 @@ load_dotenv()
 
 SIMILARITY_THRESHOLD = 0.95
 CACHE_TTL = 60 * 60 * 24  # 24 hours in seconds
+MAX_ENTRIES = 500  # per user and document version
 EMBEDDING_MODEL = "nomic-embed-text"
 
 
@@ -55,13 +56,27 @@ class SemanticCache:
         self.hits = 0
         self.misses = 0
 
-    def _cache_key(self, query: str) -> str:
-        return f"hermes:query:{hashlib.md5(query.encode()).hexdigest()}"
-
-    def _index_key(self, user_id: str | None = None) -> str:
+    def _scope(self, user_id: str | None) -> str:
         # Per-user namespace so ACL cannot leak answers via shared semantic cache.
-        scope = str(user_id) if user_id is not None else "public"
-        return f"hermes:cache:index:{scope}"
+        return str(user_id) if user_id is not None else "public"
+
+    def _version_key(self, user_id: str | None) -> str:
+        return f"hermes:cache:version:{self._scope(user_id)}"
+
+    def _index_key(self, user_id: str | None = None, version: str | None = None) -> str:
+        if version is None:
+            version = self.version(user_id)
+        return f"hermes:cache:index:{self._scope(user_id)}:{version}"
+
+    def version(self, user_id: str | None = None) -> str:
+        """Changes every time this user's documents change."""
+        return str(self.redis.get(self._version_key(user_id)) or 0)
+
+    def clear(self, user_id: str | None = None) -> None:
+        """Drop every cached answer of one user."""
+        old_key = self._index_key(user_id)
+        self.redis.incr(self._version_key(user_id))
+        self.redis.delete(old_key)
 
     def get(self, query: str, user_id: str | None = None) -> dict | None:
         """
@@ -82,6 +97,8 @@ class SemanticCache:
         for entry_json in index:
             try:
                 entry = json.loads(entry_json)
+                if entry.get("expires_at", 0) <= time.time():
+                    continue
                 similarity = _cosine_similarity(query_vec, entry["embedding"])
                 
                 # Instantly return near-perfect matches to prioritize newest entries
@@ -106,18 +123,33 @@ class SemanticCache:
         self.misses += 1
         return None
 
-    def set(self, query: str, result: dict, user_id: str | None = None) -> None:
-        """Cache a query result with its embedding under the user's scope."""
+    def set(
+        self,
+        query: str,
+        result: dict,
+        user_id: str | None = None,
+        version: str | None = None,
+    ) -> None:
+        """
+        Cache a query result with its embedding under the user's scope.
+
+        ``version`` is the value of :meth:`version` from before the documents
+        were searched. If they changed while the answer was being written, the
+        entry lands under the old version and is never read.
+        """
         embedding = _embed_single(query)
         entry = {
             "query": query,
             "embedding": embedding,
             "result": result,
             "user_id": user_id,
+            # Per entry: the list's own expiry is renewed by every write.
+            "expires_at": time.time() + CACHE_TTL,
         }
         # Store in list — simple approach, works for portfolio scale
-        key = self._index_key(user_id)
+        key = self._index_key(user_id, version)
         self.redis.lpush(key, json.dumps(entry))
+        self.redis.ltrim(key, 0, MAX_ENTRIES - 1)
         self.redis.expire(key, CACHE_TTL)
 
     def stats(self, user_id: str | None = None) -> dict:
@@ -134,7 +166,7 @@ if __name__ == "__main__":
     cache = SemanticCache()
 
     # Clear any existing test entries
-    cache.redis.delete("hermes:cache:index")
+    cache.clear()
 
     print("=== Semantic Cache Test ===\n")
 

@@ -3,5 +3,5 @@ sys.path.insert(0, '/home/mhamd/hermes/backend')
 from src.rag.cache import SemanticCache
 
 cache = SemanticCache()
-cache.redis.delete(cache._index_key())
+cache.clear()
 print("Semantic Cache Cleared Successfully!")

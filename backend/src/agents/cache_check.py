@@ -22,6 +22,16 @@ from src.agents.state import ResearchState
 from src.rag.factory import get_retriever
 
 
+def may_cache(state: ResearchState) -> bool:
+    """
+    Only the first question of a conversation may read or write the cache.
+
+    Later answers depend on the earlier turns ("tell me more"), which are also
+    put into the generation prompt, so no question text alone can key them.
+    """
+    return not state.get("messages")
+
+
 def cache_check_node(state: ResearchState) -> ResearchState:
     """
     LangGraph node — semantic cache lookup and short-circuit routing.
@@ -42,12 +52,12 @@ def cache_check_node(state: ResearchState) -> ResearchState:
 
     retriever = get_retriever()
     user_id = state.get("user_id")
-    # Cache can be disabled on the retriever (e.g. some tests); treat as miss.
-    cached = (
-        retriever.cache.get(state["query"], user_id=user_id)
-        if retriever.use_cache
-        else None
-    )
+    # Cache can be disabled on the retriever (e.g. the evaluation).
+    cached = None
+    if retriever.use_cache and may_cache(state):
+        # Noted before the search, so an upload during this run discards the answer.
+        state = {**state, "cache_version": retriever.cache.version(user_id)}
+        cached = retriever.cache.get(state["query"], user_id=user_id)
 
     if cached and "answer" in cached:
         # Hit — replay stored pipeline outputs without re-running downstream nodes.

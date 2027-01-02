@@ -31,17 +31,27 @@ load_dotenv()
 COLLECTION_NAME = "hermes_docs"
 
 
+def make_qdrant_client() -> QdrantClient:
+    local_path = os.getenv("QDRANT_PATH")
+    if local_path:
+        # Embedded Qdrant for evaluation and small local use: no server.
+        return QdrantClient(path=local_path)
+    return QdrantClient(
+        url=os.getenv("QDRANT_URL"),
+        api_key=os.getenv("QDRANT_API_KEY"),
+    )
+
+
 class HermesRetriever:
-    def __init__(self, use_cache: bool = True, use_reranker: bool = True):
-        local_path = os.getenv("QDRANT_PATH")
-        if local_path:
-            # Embedded Qdrant for evaluation and small local use: no server.
-            self.client = QdrantClient(path=local_path)
-        else:
-            self.client = QdrantClient(
-                url=os.getenv("QDRANT_URL"),
-                api_key=os.getenv("QDRANT_API_KEY"),
-            )
+    def __init__(
+        self,
+        use_cache: bool = True,
+        use_reranker: bool = True,
+        collection_name: str = COLLECTION_NAME,
+        client: QdrantClient | None = None,
+    ):
+        self.client = client or make_qdrant_client()
+        self.collection_name = collection_name
         self.chunker = build_chunker()
         self._parent_store: dict[str, ParentChunk] = {}
         self.use_cache = use_cache
@@ -60,10 +70,16 @@ class HermesRetriever:
 
         self._ensure_collection()
 
+    def recreate_collection(self):
+        """Empty this retriever's collection (used by the evaluation)."""
+        self.client.delete_collection(self.collection_name)
+        self._parent_store.clear()
+        self._ensure_collection()
+
     def _ensure_collection(self):
         existing = [c.name for c in self.client.get_collections().collections]
-        if COLLECTION_NAME in existing:
-            info = self.client.get_collection(COLLECTION_NAME)
+        if self.collection_name in existing:
+            info = self.client.get_collection(self.collection_name)
             current_dim = info.config.params.vectors["dense"].size
             if current_dim != self._vector_dim:
                 print(
@@ -71,11 +87,11 @@ class HermesRetriever:
                     "delete collection and re-ingest when switching EMBED_MODEL"
                 )
             else:
-                print(f"Collection exists: {COLLECTION_NAME}")
+                print(f"Collection exists: {self.collection_name}")
                 return
 
         self.client.create_collection(
-            collection_name=COLLECTION_NAME,
+            collection_name=self.collection_name,
             vectors_config={
                 "dense": VectorParams(size=self._vector_dim, distance=Distance.COSINE)
             },
@@ -83,7 +99,7 @@ class HermesRetriever:
                 "sparse": SparseVectorParams(index=SparseIndexParams(on_disk=False))
             },
         )
-        print(f"Created collection: {COLLECTION_NAME} (dim={self._vector_dim})")
+        print(f"Created collection: {self.collection_name} (dim={self._vector_dim})")
 
     def ingest(self, text: str, metadata: dict | None = None) -> dict:
         metadata = metadata or {}
@@ -128,7 +144,13 @@ class HermesRetriever:
             for i in range(len(all_children))
         ]
 
-        self.client.upsert(collection_name=COLLECTION_NAME, points=points)
+        try:
+            self.client.upsert(collection_name=self.collection_name, points=points)
+        finally:
+            # Answers made before this change must not be served again, even if
+            # the write only partly succeeded.
+            if self.use_cache:
+                self.cache.clear(user_id)
         print(f"Stored {len(points)} chunks; graph triples indexed: {graph_triples}")
         return {
             "parents": len(parents),
@@ -160,7 +182,7 @@ class HermesRetriever:
             )
 
         results = self.client.query_points(
-            collection_name=COLLECTION_NAME,
+            collection_name=self.collection_name,
             prefetch=[
                 Prefetch(
                     query=dense_vec,
@@ -220,7 +242,7 @@ class HermesRetriever:
         if parent:
             return parent.text
         points, _ = self.client.scroll(
-            collection_name=COLLECTION_NAME,
+            collection_name=self.collection_name,
             scroll_filter=Filter(
                 must=[
                     FieldCondition(

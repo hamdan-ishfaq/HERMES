@@ -189,7 +189,7 @@ flowchart TB
 POST /api/research { query, session_id? }
         │
         ▼
-cache_check  → hit (≥0.95) → END with cached answer
+cache_check  → hit (≥0.95, first turn of a conversation only) → END with cached answer
         │ miss
         ▼
 supervisor → simple | multi_hop | synthesis
@@ -213,7 +213,7 @@ research_node
 ```
 Loader → HierarchicalChunker (strategy from CHUNK_STRATEGY)
       → dense embed + BM25 sparse → upsert hermes_docs
-      → stamp user_id / workspace_id (eval uses user_id=eval)
+      → stamp user_id / workspace_id (eval uses its own collection, hermes_eval)
 ```
 
 **Switching `EMBED_MODEL`:** delete Qdrant collection `hermes_docs` (or wipe volume) and re-ingest. Dim mismatch will error.
@@ -251,7 +251,8 @@ React 19 + Vite + Tailwind. Key pages: `ResearchView` (chat + stream), `Knowledg
 |---|---|
 | PostgreSQL | users, ingestion jobs, query_logs, multi-turn turns, optional `entity_nodes` / `entity_edges` |
 | Qdrant `hermes_docs` | Hybrid dense (1024) + sparse; payload `parent_text`, `user_id` |
-| Redis | `hermes:cache:index*`, `hermes:query:*` only — **scoped deletes, never FLUSHDB** |
+| Qdrant `hermes_eval` | Evaluation knowledge base, kept apart from users' documents |
+| Redis | `hermes:cache:index:<user>:<version>`, `hermes:cache:version:<user>` — **scoped deletes, never FLUSHDB** |
 
 ---
 
@@ -265,7 +266,7 @@ React 19 + Vite + Tailwind. Key pages: `ResearchView` (chat + stream), `Knowledg
 | POST | `/api/ingest/url\|youtube\|pdf` | 422 on extract failure |
 | POST | `/api/research` | Full graph |
 | POST | `/api/research/stream` | Token SSE |
-| POST | `/api/eval/run` | Background RAGAS; respect `EVAL_ADMIN_EMAILS` |
+| POST | `/api/eval/run` | Background RAGAS; only emails in `EVAL_ADMIN_EMAILS` (unset: nobody) |
 | GET | `/api/eval/dashboard`, `/golden` | Stats + report |
 
 ---
@@ -291,7 +292,7 @@ Copy `backend/.env.example` → `backend/.env` (gitignored). Critical levers:
 | `RAGAS_MAX_WORKERS` | `4` | Judge concurrency |
 | `RAGAS_BUILD_WORKERS` | `1` | Serial gen on 6GB GPU |
 | `SECRET_KEY` | required | JWT |
-| `EVAL_ADMIN_EMAILS` | optional | Eval API allow-list |
+| `EVAL_ADMIN_EMAILS` | unset (nobody) | Who may start an eval run through the API |
 
 ---
 
@@ -421,7 +422,7 @@ Multi-query, context pack, chunk strategies, BGE embeds/rerank, optional GraphRA
 | Symptom | Action |
 |---|---|
 | Vector dim / collection error | Delete `hermes_docs` or qdrant volume; re-ingest with current `EMBED_MODEL` |
-| Empty answers / no contexts | Check ingest `user_id=eval` for eval queries; soft floor should keep ≥1 weak hit |
+| Empty answers / no contexts | Eval reads `hermes_eval` (`user_id=eval`); run `ragas_eval` once to build it; soft floor should keep ≥1 weak hit |
 | Redis “fix clears everything” | Delete only `hermes:*` keys — never `FLUSHDB` |
 | OpenRouter 404 | Use valid model IDs (`gemini-2.5-flash-lite`, not retired `gemini-2.0-flash-001`) |
 | GPU OOM mid-eval | `RAGAS_BUILD_WORKERS=1`; kill stray python holding CUDA |

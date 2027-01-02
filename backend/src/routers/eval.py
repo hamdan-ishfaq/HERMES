@@ -16,14 +16,12 @@ _eval_running = False
 
 def _require_eval_admin(user: User) -> None:
     """
-    Restrict eval runs to admins when EVAL_ADMIN_EMAILS is configured.
+    Allow eval runs only for users listed in EVAL_ADMIN_EMAILS.
 
-    EVAL_ADMIN_EMAILS is a comma-separated allow-list. If it is unset/empty,
-    any authenticated user may trigger a run (convenient for local/dev use).
+    EVAL_ADMIN_EMAILS is a comma-separated allow-list. If it is unset or empty,
+    nobody may start a run through the API.
     """
-    raw = os.getenv("EVAL_ADMIN_EMAILS", "").strip()
-    if not raw:
-        return
+    raw = os.getenv("EVAL_ADMIN_EMAILS", "")
     allowed = {e.strip().lower() for e in raw.split(",") if e.strip()}
     if user.email.lower() not in allowed:
         raise HTTPException(status_code=403, detail="Eval runs are restricted to admins.")
@@ -38,12 +36,12 @@ async def run_eval(
     """
     Trigger a RAGAS evaluation run in the background.
 
-    The run ingests the golden knowledge base through the shared retriever and
+    The run ingests the golden knowledge base into its own collection and
     scores faithfulness/relevancy/precision/recall via local Ollama. It writes
     eval_report.json, which GET /api/eval/dashboard then surfaces. This is a
     long-running job (minutes); the endpoint returns immediately.
 
-    Restricted to admins when EVAL_ADMIN_EMAILS is set (see .env.example).
+    Only users listed in EVAL_ADMIN_EMAILS may call this (see .env.example).
     """
     _require_eval_admin(current_user)
 
