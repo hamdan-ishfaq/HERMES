@@ -6,7 +6,7 @@ Yields (event_name, data_dict) tuples for the research stream endpoint.
 
 from __future__ import annotations
 
-from src.agents.cache_check import cache_check_node
+from src.agents.cache_check import cache_check_node, may_cache
 from src.agents.query_rewrite import query_rewrite_node
 from src.agents.research import refuse_node, run_retrieval
 from src.agents.state import Citation, ResearchState
@@ -196,11 +196,12 @@ def iter_research_events(
             answer = "".join(pieces)
             model_used = model_map()[resolved]
             retriever = get_retriever()
-            if retriever.use_cache:
+            if retriever.use_cache and may_cache(state):
                 retriever.cache.set(
                     query,
                     {"contexts": contexts, "answer": answer, "citations": citations},
                     user_id=user_id,
+                    version=state.get("cache_version"),
                 )
 
         yield (

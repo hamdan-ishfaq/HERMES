@@ -144,7 +144,13 @@ class HermesRetriever:
             for i in range(len(all_children))
         ]
 
-        self.client.upsert(collection_name=self.collection_name, points=points)
+        try:
+            self.client.upsert(collection_name=self.collection_name, points=points)
+        finally:
+            # Answers made before this change must not be served again, even if
+            # the write only partly succeeded.
+            if self.use_cache:
+                self.cache.clear(user_id)
         print(f"Stored {len(points)} chunks; graph triples indexed: {graph_triples}")
         return {
             "parents": len(parents),
