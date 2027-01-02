@@ -210,7 +210,7 @@ Routers are thin — they validate auth, call domain logic, persist audit rows, 
 
 | Endpoint | Handler | Purpose |
 |---|---|---|
-| `POST /api/eval/run` | `run_eval()` | Background RAGAS job (admin-gated if `EVAL_ADMIN_EMAILS` set) |
+| `POST /api/eval/run` | `run_eval()` | Background RAGAS job (only emails in `EVAL_ADMIN_EMAILS`; unset means nobody) |
 | `GET /api/eval/status` | `eval_status()` | Is eval running? |
 | `GET /api/eval/dashboard` | `eval_dashboard()` | Query stats + `eval_report.json` |
 | `GET /api/eval/golden` | `golden_report()` | Raw RAGAS report |
@@ -355,15 +355,19 @@ def rerank(query, candidates, top_k=3):
 #### `cache.py` — `SemanticCache`
 
 ```python
-def get(query):
+def get(query, user_id):
     query_vec = embed(query)
-    for entry in redis_index:
+    for entry in redis_index(user_id, version(user_id)):
+        if entry["expires_at"] <= now: continue
         sim = cosine(query_vec, entry["embedding"])
         if sim >= 0.95: return entry["result"]  # includes answer, citations
     return None
 
-def set(query, result):
-    redis.lpush(index, { query, embedding, result })
+def set(query, result, user_id, version):   # version from before the search
+    redis.lpush(index(user_id, version), { query, embedding, result, expires_at })
+
+def clear(user_id):                          # called after every document write
+    redis.incr(version_key(user_id))
 ```
 
 ---
@@ -435,8 +439,8 @@ Static list `GOLDEN_QA` — 10 question/ground_truth pairs about RAG topics.
 
 ```python
 def run_evaluation(n_questions=10):
-    flush Redis + delete Qdrant collection
-    ingest 3 Wikipedia/tech URLs via shared get_retriever()
+    empty the hermes_eval collection (users' documents and cache are not touched)
+    ingest 3 Wikipedia/tech URLs through a retriever on that collection
     for each golden question:
         state = run_research(question)   # full pipeline
         collect answer + contexts
