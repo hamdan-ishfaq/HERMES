@@ -107,7 +107,7 @@ class HermesRetriever:
                 )
             elif not has_idf(info):
                 raise RuntimeError(
-                    f"Qdrant collection '{COLLECTION_NAME}' was created without the "
+                    f"Qdrant collection '{self.collection_name}' was created without the "
                     "IDF modifier, so keyword search would ignore how rare a word "
                     f"is. Upgrade it once, from backend/: {UPGRADE_COMMAND} "
                     "(no re-ingest needed)."

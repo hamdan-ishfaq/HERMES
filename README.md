@@ -231,6 +231,7 @@ The evaluation builds and queries its own Qdrant collection, `hermes_eval`, and 
 
 ### Upgrading an existing install
 
+- Run `python -m src.rag.upgrade_sparse_index` once (see [the IDF modifier](#upgrading-an-index-made-before-the-idf-modifier)); HERMES stops with an error until you do.
 - To run evaluations through the API, set `EVAL_ADMIN_EMAILS` in `backend/.env`.
 - PDFs uploaded before this change are still cited under a temporary name such as `tmpab12cd.pdf`. There is no delete route and uploading again adds a second copy, so to fix old citations, delete the `hermes_docs` collection and upload the documents again.
 - An evaluation run by an older version left its chunks in `hermes_docs` under the user id `eval`. No real user can see them.
