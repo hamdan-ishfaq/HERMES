@@ -74,9 +74,19 @@ The LangGraph pipeline is: `START → cache_check → [END on hit | supervisor �
 
 ### Hybrid retrieval (`backend/src/rag/retriever.py`)
 - **Dense** embeddings via `nomic-embed-text` (Ollama) capture semantic meaning.
-- **Sparse** BM25 vectors via `fastembed` capture exact lexical / keyword matches.
+- **Sparse** BM25 vectors via `fastembed` capture exact lexical / keyword matches. Documents are stored with term-frequency weights, queries are embedded with `query_embed`, and Qdrant applies IDF (`Modifier.IDF`), so a rare word counts for more than a common one.
 - Qdrant runs both as prefetches and fuses them with **Reciprocal Rank Fusion (RRF)**.
 - **Parent-child chunking** (`chunker.py`): small child chunks are indexed for precise retrieval, but the larger parent chunk is returned to the LLM for context. Parent text is persisted in the Qdrant payload so expansion works across processes and restarts.
+
+### Upgrading an index made before the IDF modifier
+
+An existing `hermes_docs` collection does not have the modifier. HERMES checks this on first use and stops with an error that names the command, instead of searching without IDF. Run it once:
+
+```bash
+cd backend && uv run python -m src.rag.upgrade_sparse_index
+```
+
+It changes a collection setting only: no re-ingest, no re-embedding. With embedded Qdrant (`QDRANT_PATH`), stop the API first. Qdrant 1.10 or newer is needed for the modifier.
 
 ### Cross-encoder reranking (`backend/src/rag/reranker.py`)
 Vector similarity scores candidates independently. The `ms-marco-MiniLM-L-6-v2` cross-encoder rescores the query against each candidate jointly, and passages below `MIN_RERANK_SCORE` (default `0.0`) are dropped before the prompt is built (the best one is kept for the grader).
