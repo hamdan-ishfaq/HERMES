@@ -5,19 +5,33 @@ from unittest.mock import patch
 import pytest
 
 
-@pytest.mark.asyncio
-async def test_eval_run_allowed_when_allowlist_empty(client, auth_token, monkeypatch):
-    monkeypatch.delenv("EVAL_ADMIN_EMAILS", raising=False)
-    with patch("src.routers.eval.BackgroundTasks.add_task"):
-        # Patch at module level after import — BackgroundTasks is injected by FastAPI
-        pass
-    with patch("src.evaluation.ragas_eval.run_evaluation"):
+async def _run(client, token):
+    with patch("src.evaluation.ragas_eval.run_evaluation") as run:
         resp = await client.post(
-            "/api/eval/run",
-            headers={"Authorization": f"Bearer {auth_token}"},
+            "/api/eval/run", headers={"Authorization": f"Bearer {token}"}
         )
+    return resp, run
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("raw", [None, "", " , "])
+async def test_eval_run_forbidden_when_allowlist_empty(client, auth_token, monkeypatch, raw):
+    if raw is None:
+        monkeypatch.delenv("EVAL_ADMIN_EMAILS", raising=False)
+    else:
+        monkeypatch.setenv("EVAL_ADMIN_EMAILS", raw)
+    resp, run = await _run(client, auth_token)
+    assert resp.status_code == 403
+    run.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_eval_run_allowed_for_listed_admin(client, auth_token, monkeypatch):
+    monkeypatch.setenv("EVAL_ADMIN_EMAILS", "other@hermes.dev, CI@hermes.dev")
+    resp, run = await _run(client, auth_token)
     assert resp.status_code == 200
-    assert resp.json()["status"] in ("started", "already_running")
+    assert resp.json()["status"] == "started"
+    run.assert_called_once()
 
 
 @pytest.mark.asyncio
