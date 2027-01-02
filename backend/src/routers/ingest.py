@@ -162,7 +162,7 @@ async def ingest_pdf_endpoint(
     await db.refresh(job)
 
     try:
-        from src.ingestion.pdf_loader import ingest_pdf
+        from src.ingestion.pdf_loader import display_name, ingest_pdf
         with tempfile.NamedTemporaryFile(delete=False, suffix=".pdf") as tmp:
             tmp.write(await file.read())
             tmp_path = tmp.name
@@ -174,6 +174,7 @@ async def ingest_pdf_endpoint(
                 "user_id": str(current_user.id),
                 "workspace_id": str(current_user.id),
             },
+            source_name=display_name(file.filename),
         )
         os.unlink(tmp_path)
 
