@@ -80,20 +80,34 @@ def dense_embed(texts: list[str]) -> list[list[float]]:
     return vectors
 
 
-def sparse_embed(texts: list[str]) -> list[SparseVector]:
+def _get_sparse_model():
     global _sparse_model
-    if not texts:
-        return []
     if _sparse_model is None:
         from fastembed import SparseTextEmbedding
 
         _sparse_model = SparseTextEmbedding(model_name="Qdrant/bm25")
-    results = []
-    for embedding in _sparse_model.embed(texts):
-        results.append(
-            SparseVector(
-                indices=embedding.indices.tolist(),
-                values=embedding.values.tolist(),
-            )
-        )
-    return results
+    return _sparse_model
+
+
+def _to_sparse_vector(embedding) -> SparseVector:
+    return SparseVector(
+        indices=embedding.indices.tolist(),
+        values=embedding.values.tolist(),
+    )
+
+
+def sparse_embed(texts: list[str]) -> list[SparseVector]:
+    """BM25 term-frequency weights, for stored documents."""
+    if not texts:
+        return []
+    return [_to_sparse_vector(e) for e in _get_sparse_model().embed(texts)]
+
+
+def sparse_query_embed(text: str) -> SparseVector:
+    """
+    BM25 query vector: every distinct term with weight 1.
+
+    How rare a term is (IDF) is applied by Qdrant, which the collection asks
+    for with ``Modifier.IDF``.
+    """
+    return _to_sparse_vector(next(iter(_get_sparse_model().query_embed(text))))

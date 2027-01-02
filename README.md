@@ -74,9 +74,19 @@ The LangGraph pipeline is: `START → cache_check → [END on hit | supervisor �
 
 ### Hybrid retrieval (`backend/src/rag/retriever.py`)
 - **Dense** embeddings via `nomic-embed-text` (Ollama) capture semantic meaning.
-- **Sparse** BM25 vectors via `fastembed` capture exact lexical / keyword matches.
+- **Sparse** BM25 vectors via `fastembed` capture exact lexical / keyword matches. Documents are stored with term-frequency weights, queries are embedded with `query_embed`, and Qdrant applies IDF (`Modifier.IDF`), so a rare word counts for more than a common one.
 - Qdrant runs both as prefetches and fuses them with **Reciprocal Rank Fusion (RRF)**.
 - **Parent-child chunking** (`chunker.py`): small child chunks are indexed for precise retrieval, but the larger parent chunk is returned to the LLM for context. Parent text is persisted in the Qdrant payload so expansion works across processes and restarts.
+
+### Upgrading an index made before the IDF modifier
+
+An existing `hermes_docs` collection does not have the modifier. HERMES checks this on first use and stops with an error that names the command, instead of searching without IDF. Run it once:
+
+```bash
+cd backend && uv run python -m src.rag.upgrade_sparse_index
+```
+
+It changes a collection setting only: no re-ingest, no re-embedding. With embedded Qdrant (`QDRANT_PATH`), stop the API first. Qdrant 1.10 or newer is needed for the modifier.
 
 ### Cross-encoder reranking (`backend/src/rag/reranker.py`)
 Vector similarity scores candidates independently. The `ms-marco-MiniLM-L-6-v2` cross-encoder rescores the query against each candidate jointly, and passages below `MIN_RERANK_SCORE` (default `0.0`) are dropped before the prompt is built (the best one is kept for the grader).
@@ -188,6 +198,8 @@ What this shows:
 
 Limits: "correct" is a string match against reference answers, not a judge. The sources are Wikipedia paragraphs, not your documents. Timings are from one shared 12-thread laptop. The measurement uses one small model. Method, raw per-question results and the commands to repeat it are in [`backend/eval/crag/`](backend/eval/crag/README.md); full tables in [`results.md`](backend/eval/crag/results.md).
 
+**BM25 with IDF, measured afterwards.** The tables above were made before the sparse index had the IDF modifier. Repeated with it on the same 300 held-out questions, the app's retrieval barely moved: all gold passages were found for 159 of 190 answerable questions instead of 158 (paired interval 0 to +1.6 points), and multi-part stayed at 24 of 50. Keyword search on its own did improve (gold passages in its top 3: 135 to 145 of 190), but the dense half and the reranker already recovered almost all of those. So this is a correctness fix, not a measured quality gain. Details in [`results_idf.md`](backend/eval/crag/results_idf.md).
+
 A check of the finished answer against its evidence (the Self-RAG idea) is not implemented.
 
 ---
@@ -219,6 +231,7 @@ The evaluation builds and queries its own Qdrant collection, `hermes_eval`, and 
 
 ### Upgrading an existing install
 
+- Run `python -m src.rag.upgrade_sparse_index` once (see [the IDF modifier](#upgrading-an-index-made-before-the-idf-modifier)); HERMES stops with an error until you do.
 - To run evaluations through the API, set `EVAL_ADMIN_EMAILS` in `backend/.env`.
 - PDFs uploaded before this change are still cited under a temporary name such as `tmpab12cd.pdf`. There is no delete route and uploading again adds a second copy, so to fix old citations, delete the `hermes_docs` collection and upload the documents again.
 - An evaluation run by an older version left its chunks in `hermes_docs` under the user id `eval`. No real user can see them.

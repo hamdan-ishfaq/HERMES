@@ -69,6 +69,7 @@ def offline_stack():
         patch("src.rag.retriever.vector_dimension", return_value=64),
         patch("src.rag.retriever.dense_embed", lambda ts: [_words(t, 64) for t in ts]),
         patch("src.rag.retriever.sparse_embed", _sparse),
+        patch("src.rag.retriever.sparse_query_embed", lambda t: _sparse([t])[0]),
         patch("src.rag.cache._embed_single", lambda t: _words(t, 64)),
         patch("src.rag.reranker.rerank", lambda q, c, top_k: [{**x, "reranker_score": 5.0} for x in c[:top_k]]),
         patch("redis.from_url", return_value=redis),

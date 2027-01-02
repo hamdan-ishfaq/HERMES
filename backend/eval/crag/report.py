@@ -3,6 +3,7 @@ Turn ``results/*.jsonl`` into tables with 95% intervals.
 
     python eval/crag/report.py calibrate   # thresholds, from the tuning split only
     python eval/crag/report.py             # results.md
+    python eval/crag/report.py idf         # results_idf.md
 
 Rates get Wilson intervals. Differences between arms are paired (same
 questions) and get bootstrap intervals.
@@ -90,9 +91,9 @@ def outcome(question: dict, record: dict) -> str:
     return "refused" if refused else "wrong"
 
 
-def calibrate() -> None:
+def calibrate(probe: str = "tune_probe") -> None:
     """Pick thresholds from the first search on the tuning questions."""
-    rows = load("tune_probe").values()
+    rows = load(probe).values()
     good = [r["first_score"] for r in rows if r["recall"] == 1.0]
     bad = [r["first_score"] for r in rows
            if r["category"] in UNANSWERABLE or r["recall"] == 0.0]
@@ -214,7 +215,61 @@ def generation_section(qs: dict) -> list[str]:
     return out
 
 
+def idf_section(split: str, arm: str, qs: dict) -> list[str]:
+    """Same questions, same arm: without the IDF modifier and with it."""
+    before, after = load(f"{split}_{arm}"), load(f"{split}_{arm}_idf")
+    if not before or not after:
+        return []
+    ids = sorted(set(before) & set(after))
+    answerable = [i for i in ids if qs[i]["category"] in ANSWERABLE]
+    missing = [i for i in ids if qs[i]["category"] in UNANSWERABLE]
+    measures = [("All gold passages found by search", answerable, lambda r: r["complete"])]
+    measures += [(f"- {c}", [i for i in answerable if qs[i]["category"] == c],
+                  lambda r: r["complete"]) for c in ANSWERABLE]
+    measures += [
+        ("All gold passages reached the LLM", answerable,
+         lambda r: r["complete"] and r["answered"]),
+        ("Wrong refusals (answerable, refused)", answerable, lambda r: not r["answered"]),
+        ("Correct refusals (unanswerable, refused)", missing, lambda r: not r["answered"]),
+        ("Passed to the LLM without full evidence", ids,
+         lambda r: r["answered"] and not r["complete"]),
+    ]
+    out = ["", f"### {split}, {ARM_NAMES[arm]}", "",
+           "| Measure | Before | With IDF | Paired difference | Questions that changed |",
+           "|---|---|---|---|---|"]
+    for label, chosen, test in measures:
+        a = [bool(test(before[i])) for i in chosen]
+        b = [bool(test(after[i])) for i in chosen]
+        out.append(
+            f"| {label} | {wilson(sum(a), len(a))} | {wilson(sum(b), len(b))} | {paired(a, b)} "
+            f"| {sum(y and not x for x, y in zip(a, b))} became true, "
+            f"{sum(x and not y for x, y in zip(a, b))} became false |")
+    return out
+
+
+def idf(qs: dict) -> None:
+    text = ["# BM25 with IDF: before and after", "",
+            "Made by `report.py idf` from `results/`. \"Before\" is the index without the",
+            "modifier, queried with the document embedding. \"With IDF\" is a new index with",
+            "the modifier, queried with the query embedding. Same questions, reranker and",
+            "thresholds. The held-out rows are the result; the tuning rows were used to check",
+            "the threshold.", "", "## Held-out split"]
+    for arm in ("nofilter", "plain", "score"):
+        text += idf_section("heldout", arm, qs)
+    text += ["", "## Tuning split"]
+    for arm in ("plain", "score"):
+        text += idf_section("tune", arm, qs)
+    (HERE / "results_idf.md").write_text("\n".join(text) + "\n")
+    print("\n".join(text))
+
+
 def main() -> None:
+    if sys.argv[1:] == ["idf"]:
+        idf(questions())
+        return
+    if sys.argv[1:] == ["calibrate", "idf"]:
+        calibrate("tune_probe_idf")
+        return
     if sys.argv[1:] == ["calibrate"]:
         calibrate()
         return
