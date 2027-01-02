@@ -14,6 +14,7 @@ from qdrant_client.models import (
     Fusion,
     FusionQuery,
     MatchValue,
+    Modifier,
     PointStruct,
     Prefetch,
     SparseIndexParams,
@@ -23,12 +24,30 @@ from qdrant_client.models import (
 
 from src.rag.chunk_strategies import build_chunker
 from src.rag.chunker import ParentChunk
-from src.rag.embeddings import dense_embed, sparse_embed, vector_dimension
+from src.rag.embeddings import (
+    dense_embed,
+    sparse_embed,
+    sparse_query_embed,
+    vector_dimension,
+)
 from src.rag.graph_index import index_parent_chunk
 
 load_dotenv()
 
 COLLECTION_NAME = "hermes_docs"
+UPGRADE_COMMAND = "python -m src.rag.upgrade_sparse_index"
+
+
+def sparse_params() -> SparseVectorParams:
+    # BM25 needs IDF, so that a rare word counts for more than a common one.
+    return SparseVectorParams(
+        index=SparseIndexParams(on_disk=False), modifier=Modifier.IDF
+    )
+
+
+def has_idf(collection_info) -> bool:
+    sparse = collection_info.config.params.sparse_vectors or {}
+    return "sparse" in sparse and sparse["sparse"].modifier == Modifier.IDF
 
 
 class HermesRetriever:
@@ -70,6 +89,13 @@ class HermesRetriever:
                     f"Collection dim mismatch ({current_dim} vs {self._vector_dim}) — "
                     "delete collection and re-ingest when switching EMBED_MODEL"
                 )
+            elif not has_idf(info):
+                raise RuntimeError(
+                    f"Qdrant collection '{COLLECTION_NAME}' was created without the "
+                    "IDF modifier, so keyword search would ignore how rare a word "
+                    f"is. Upgrade it once, from backend/: {UPGRADE_COMMAND} "
+                    "(no re-ingest needed)."
+                )
             else:
                 print(f"Collection exists: {COLLECTION_NAME}")
                 return
@@ -79,9 +105,7 @@ class HermesRetriever:
             vectors_config={
                 "dense": VectorParams(size=self._vector_dim, distance=Distance.COSINE)
             },
-            sparse_vectors_config={
-                "sparse": SparseVectorParams(index=SparseIndexParams(on_disk=False))
-            },
+            sparse_vectors_config={"sparse": sparse_params()},
         )
         print(f"Created collection: {COLLECTION_NAME} (dim={self._vector_dim})")
 
@@ -143,7 +167,7 @@ class HermesRetriever:
         user_id: str | None = None,
     ) -> list[dict]:
         dense_vec = dense_embed([question])[0]
-        sparse_vec = sparse_embed([question])[0]
+        sparse_vec = sparse_query_embed(question)
 
         candidate_pool = int(os.getenv("RETRIEVAL_CANDIDATES", "50"))
         retrieval_limit = max(top_k * 4, candidate_pool)
