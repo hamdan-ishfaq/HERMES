@@ -20,6 +20,7 @@ What this calls:
 
 import os
 
+from src.agents.cache_check import may_cache
 from src.agents.state import ResearchState, Citation
 from src.rag.factory import get_retriever
 from src.rag.context_pack import pack_contexts
@@ -346,11 +347,12 @@ def research_node(state: ResearchState) -> ResearchState:
         else "END"
     )
 
-    if retriever.use_cache and next_agent == "END":
+    if retriever.use_cache and may_cache(state) and next_agent == "END":
         retriever.cache.set(
             state["query"],
             {"contexts": contexts, "answer": draft, "citations": citations},
             user_id=user_id,
+            version=state.get("cache_version"),
         )
 
     return {

@@ -1,5 +1,6 @@
 """
-RAGAS evaluation for Hermes — local Ollama judge, shared production retriever.
+RAGAS evaluation for Hermes — local Ollama judge, production retriever code on
+its own collection (``hermes_eval``).
 
 Usage:
   uv run python -m src.evaluation.ragas_eval
@@ -15,7 +16,6 @@ import os
 import warnings
 from datetime import datetime
 
-import redis
 from dotenv import load_dotenv
 
 warnings.filterwarnings("ignore", category=DeprecationWarning)
@@ -37,30 +37,14 @@ from src.evaluation.golden_dataset import (
     resolve_kb_file,
 )
 from src.ingestion.url_loader import ingest_url
-from src.rag.factory import get_retriever, reset_retriever
+from src.rag.factory import make_eval_retriever, use_retriever
 
 _BACKEND_ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "../.."))
 REPORT_PATH = os.path.join(_BACKEND_ROOT, "eval_report.json")
 DETAILS_PATH = os.path.join(_BACKEND_ROOT, "eval_details.json")
 EXPERIMENTS_DIR = os.path.join(_BACKEND_ROOT, "eval", "experiments")
 
-HERMES_REDIS_KEYS = ("hermes:cache:index",)
-
-
-def _flush_hermes_cache() -> None:
-    """Delete Hermes semantic-cache keys only — never FLUSHDB."""
-    client = redis.from_url(os.getenv("REDIS_URL", "redis://localhost:6379"))
-    for key in HERMES_REDIS_KEYS:
-        client.delete(key)
-    # Per-user index namespaces (HE-4)
-    for key in client.scan_iter(match="hermes:cache:index:*", count=200):
-        client.delete(key)
-    for key in client.scan_iter(match="hermes:query:*", count=100):
-        client.delete(key)
-    print("Hermes Redis cache keys cleared (no FLUSHDB)")
-
-
-def _build_dataset(n_questions: int) -> Dataset:
+def _build_dataset(n_questions: int, retriever) -> Dataset:
     questions = load_golden()[:n_questions]
     if not questions:
         raise RuntimeError("No golden items found — check backend/eval/gold_v2.json")
@@ -72,8 +56,9 @@ def _build_dataset(n_questions: int) -> Dataset:
     def _one(item: dict, idx: int) -> tuple[int, dict]:
         q = item["question"]
         print(f"  [{idx + 1}/{len(questions)}] {q[:60]}...")
-        _flush_hermes_cache()
-        state = run_research(q, user_id="eval")
+        # Set inside the worker: a new thread does not inherit the override.
+        with use_retriever(retriever):
+            state = run_research(q, user_id="eval")
         answer = state.get("final_answer") or state.get("draft_answer") or ""
         raw_contexts = state.get("retrieved_contexts", [])
         contexts = [
@@ -173,28 +158,15 @@ def run_evaluation(
     print("=== Hermes RAGAS Evaluation ===")
     print("=" * 50)
 
-    # Avoid Ollama embed contention during eval (LLM may be on OpenRouter).
-    reset_retriever()
-
-    print("\nStep 1: Clearing Hermes cache...")
-    _flush_hermes_cache()
+    # The evaluation has its own collection and no answer cache, so users'
+    # documents and cached answers are left alone, also while the API is serving.
+    retriever = make_eval_retriever()
 
     if fresh_kb:
-        from qdrant_client import QdrantClient
-
-        client = QdrantClient(
-            url=os.getenv("QDRANT_URL"),
-            api_key=os.getenv("QDRANT_API_KEY"),
-        )
-        try:
-            client.delete_collection("hermes_docs")
-            print("Qdrant collection cleared")
-        except Exception:
-            pass
-        reset_retriever()
+        print("\nStep 1: Emptying the evaluation collection...")
+        retriever.recreate_collection()
 
         print("\nStep 2: Ingesting knowledge base...")
-        retriever = get_retriever(use_cache=False)
         eval_meta = {"user_id": "eval", "workspace_id": "eval"}
         for url in load_kb_urls():
             # Stamp eval workspace so ACL-filtered queries can hit the same points.
@@ -217,7 +189,6 @@ def run_evaluation(
             )
     else:
         print("\nStep 2: Skipping KB rebuild (--no-fresh-kb)")
-        get_retriever(use_cache=False)
 
     print("\nStep 3: Running evaluation...")
     ollama_base = os.getenv("OLLAMA_API_BASE", "http://localhost:11434")
@@ -240,7 +211,7 @@ def run_evaluation(
     gold = load_golden()
     n_questions = min(n_questions, len(gold))
     print(f"\nBuilding eval dataset ({n_questions} questions)...")
-    dataset = _build_dataset(n_questions)
+    dataset = _build_dataset(n_questions, retriever)
 
     print("\nScoring with RAGAS...")
     # High concurrency for OpenRouter judge — no intentional sleeps.
@@ -335,7 +306,7 @@ def main():
     parser.add_argument(
         "--no-fresh-kb",
         action="store_true",
-        help="Do not wipe/re-ingest Qdrant before scoring",
+        help="Do not rebuild the evaluation collection before scoring",
     )
     args = parser.parse_args()
     run_evaluation(

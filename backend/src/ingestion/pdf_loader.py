@@ -6,12 +6,38 @@ Falls back to unstructured for scanned/complex layouts.
 """
 
 import os
+import unicodedata
 from pathlib import Path
 from dotenv import load_dotenv
 import pypdf
 from src.rag.retriever import HermesRetriever
 
 load_dotenv()
+
+
+MAX_NAME_CHARS = 120
+
+
+def display_name(filename: str | None) -> str:
+    """
+    The name a citation shows for an upload.
+
+    The client chooses the file name, and it ends up on screen and in the LLM
+    prompt. Keep only the last path part, drop control and invisible characters
+    and the characters that delimit the prompt's ``[Source: ...]`` label, and
+    limit the length.
+    """
+    name = (filename or "").replace("\\", "/").rsplit("/", 1)[-1]
+    name = "".join(
+        " " if ch.isspace() or ch in "[]<>|" else ch
+        for ch in name
+        if ch.isspace() or not unicodedata.category(ch).startswith("C")
+    )
+    name = " ".join(name.split())
+    if len(name) > MAX_NAME_CHARS:
+        suffix = Path(name).suffix[:10]
+        name = name[: MAX_NAME_CHARS - len(suffix)] + suffix
+    return name or "document.pdf"
 
 
 def extract_text_pypdf(pdf_path: str) -> list[dict]:
@@ -94,16 +120,19 @@ def ingest_pdf(
     pdf_path: str,
     retriever: HermesRetriever,
     extra_metadata: dict | None = None,
+    source_name: str | None = None,
 ) -> dict:
     """
     Full pipeline: PDF → extract → chunk → embed → store in Qdrant.
-    Returns ingestion stats.
+    Returns ingestion stats. ``source_name`` is the name to cite when
+    ``pdf_path`` is a temporary copy.
     """
     print(f"\n{'='*50}")
     print(f"Ingesting: {pdf_path}")
     print(f"{'='*50}")
 
     pages = load_pdf(pdf_path)
+    source = source_name or Path(pdf_path).name
 
     total_parents = 0
     total_children = 0
@@ -112,7 +141,7 @@ def ingest_pdf(
         stats = retriever.ingest(
             text=page["text"],
             metadata={
-                "source": page["source"],
+                "source": source,
                 "page_num": page["page_num"],
                 "total_pages": page["total_pages"],
                 "type": "pdf",
@@ -123,7 +152,7 @@ def ingest_pdf(
         total_children += stats["children"]
 
     result = {
-        "source": Path(pdf_path).name,
+        "source": source,
         "pages_processed": len(pages),
         "total_parents": total_parents,
         "total_children": total_children,

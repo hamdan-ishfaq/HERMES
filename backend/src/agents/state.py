@@ -81,5 +81,6 @@ class ResearchState(TypedDict):
 
     # Metadata — surfaced in API response and QueryLog
     cache_hit: bool
+    cache_version: str           # user's document version when the run started
     model_used: str
     error: Optional[str]

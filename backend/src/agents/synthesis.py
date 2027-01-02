@@ -23,6 +23,7 @@ Takes the draft from research_agent and:
   - Produces a final coherent answer with explicit citations
 """
 
+from src.agents.cache_check import may_cache
 from src.agents.state import ResearchState
 from src.llm.providers import get_completion
 
@@ -86,7 +87,7 @@ def synthesis_node(state: ResearchState) -> ResearchState:
     from src.rag.factory import get_retriever
     retriever = get_retriever()
     # Cache the polished answer so paraphrased repeats skip the whole graph.
-    if retriever.use_cache:
+    if retriever.use_cache and may_cache(state):
         retriever.cache.set(
             state["query"],
             {
@@ -95,6 +96,7 @@ def synthesis_node(state: ResearchState) -> ResearchState:
                 "citations": state.get("citations", [])
             },
             user_id=state.get("user_id"),
+            version=state.get("cache_version"),
         )
 
     return {

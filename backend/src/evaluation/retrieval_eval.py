@@ -24,7 +24,7 @@ load_dotenv(override=False)
 
 from src.agents.research import _retrieve_contexts
 from src.evaluation.golden_dataset import load_golden
-from src.rag.factory import get_retriever, reset_retriever
+from src.rag.factory import make_eval_retriever, use_retriever
 
 _BACKEND_ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "../.."))
 EXPERIMENTS_DIR = os.path.join(_BACKEND_ROOT, "eval", "experiments")
@@ -44,8 +44,8 @@ def _hit(contexts: list[dict], gold_terms: list[str]) -> dict:
 
 
 def run_retrieval_eval(n: int = 20, exp_name: str = "retrieval_only") -> dict:
-    reset_retriever()
-    get_retriever(use_cache=False)
+    # Reads the collection that the RAGAS evaluation builds.
+    retriever = make_eval_retriever()
 
     items = load_golden()[:n]
     rows = []
@@ -64,7 +64,8 @@ def run_retrieval_eval(n: int = 20, exp_name: str = "retrieval_only") -> dict:
         gold = item.get("gold_contexts") or []
         tool_trace: list[dict] = []
         t_q = time.time()
-        contexts = _retrieve_contexts(q, user_id="eval", tool_trace=tool_trace)
+        with use_retriever(retriever):
+            contexts = _retrieve_contexts(q, user_id="eval", tool_trace=tool_trace)
         elapsed = time.time() - t_q
         score = _hit(contexts, gold)
         rows.append({

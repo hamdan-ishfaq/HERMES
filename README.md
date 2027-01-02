@@ -26,7 +26,7 @@
 - **Ask** natural-language questions and get answers grounded in the ingested sources, with citation cards that link back to the page, URL, or video timestamp.
 - **Retrieve** with hybrid dense + sparse search, fuse with RRF, and rerank with a cross-encoder before any LLM call.
 - **Grade** the passages before generating; refuse when they are weak. Searching again with new wording is optional.
-- **Cache** semantically similar questions to skip the pipeline on repeats.
+- **Cache** semantically similar opening questions to skip the pipeline on repeats.
 - **Track** answer quality with RAGAS (faithfulness, answer relevancy, context precision/recall).
 - **Multi-turn memory:** last N turns in Postgres feed a query-rewrite step so follow-ups retrieve with prior entities (not long-term user profiles). Disable with `HERMES_MULTI_TURN=0`.
 - **Named tools + traces:** retrieval always calls `hybrid_search`; API/UI return `tool_trace`, including each grade, rewrite and refusal.
@@ -93,6 +93,12 @@ Vector similarity scores candidates independently. The `ms-marco-MiniLM-L-6-v2` 
 
 ### Semantic cache (`backend/src/rag/cache.py`)
 A Redis-backed cache embeds each query and compares against stored queries by cosine similarity (threshold `0.95`). On a hit, `cache_check` (the first graph node) returns the stored answer and **bypasses retrieval and generation** — an honest latency optimization, not a bypass of "the entire pipeline" before classification.
+
+When the cache is used, and when it is not:
+
+- Only the first question of a conversation reads or writes it. A later turn such as "tell me more" depends on what came before, so it always runs the pipeline.
+- Each user has a separate cache. It is dropped when that user adds a document, including an answer still being written at that moment.
+- Every entry expires 24 hours after it was written.
 
 ### LangGraph agents (`backend/src/agents/`)
 - `cache_check.py` — semantic cache gate (entry node).
@@ -212,12 +218,23 @@ Answer quality was also measured with RAGAS over a golden Q&A set written for th
 Run an evaluation:
 
 ```bash
-# via API (background job, JWT required)
+# via API (background job; only users listed in EVAL_ADMIN_EMAILS)
 curl -X POST localhost:8000/api/eval/run -H "Authorization: Bearer <token>"
 
 # or directly
 cd backend && uv run python -m src.evaluation.ragas_eval
 ```
+
+If `EVAL_ADMIN_EMAILS` is unset, nobody can start a run through the API. Register the admin account before listing its address, because anyone can register an address that is still free.
+
+The evaluation builds and queries its own Qdrant collection, `hermes_eval`, and does not use the answer cache, so users' documents and cached answers are left alone.
+
+### Upgrading an existing install
+
+- To run evaluations through the API, set `EVAL_ADMIN_EMAILS` in `backend/.env`.
+- PDFs uploaded before this change are still cited under a temporary name such as `tmpab12cd.pdf`. There is no delete route and uploading again adds a second copy, so to fix old citations, delete the `hermes_docs` collection and upload the documents again.
+- An evaluation run by an older version left its chunks in `hermes_docs` under the user id `eval`. No real user can see them.
+- Answers cached by an older version are never read again and expire within 24 hours.
 
 RAGAS is not part of CI (it depends on a running Ollama judge and takes several minutes). CI runs ruff and the mocked unit tests, with no model or paid key; an integration test exercises the real retriever locally.
 
