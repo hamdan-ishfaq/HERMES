@@ -65,3 +65,36 @@ Delete `results/` first for a fresh run; finished questions are skipped.
 - A second retry was tried on 33 tuning questions (`tune_llm_retry2.jsonl`, stopped early). The second rewrite usually repeated the first and changed no decision.
 - The Ollama server was killed once for lack of memory during the `nofilter` answers, which were run last. The run resumed and finished; timings for that arm are the least reliable.
 - Embedded Qdrant (local mode) was used in place of the server.
+
+## BM25 with IDF
+
+`results.md` was made with a sparse index that had no IDF modifier and with
+questions embedded like documents. `results_idf.md` repeats the retrieval
+measures with both corrected (`results/*_idf.jsonl`). The two changes were not
+measured separately. Answers were not generated again.
+
+The old index cannot be built with the current code, so keep the one you have,
+or build it from the commit before the change, and make a second one:
+
+```bash
+export QDRANT_PATH=~/.cache/hermes-crag-qdrant-idf
+python eval/crag/run_eval.py index
+python eval/crag/run_eval.py retrieve --split tune --arm probe --out tune_probe_idf
+python eval/crag/report.py calibrate idf
+for arm in plain score; do
+  python eval/crag/run_eval.py retrieve --split tune --arm $arm --out tune_${arm}_idf
+done
+for arm in nofilter plain score; do
+  python eval/crag/run_eval.py retrieve --split heldout --arm $arm --out heldout_${arm}_idf
+done
+python eval/crag/report.py idf
+python eval/crag/sparse_check.py --old COPY_OF_OLD_INDEX --new "$QDRANT_PATH" > eval/crag/results/sparse_check.txt
+```
+
+- The thresholds chosen from the tuning split with IDF are the same as before
+  (-2.0, -3.5, 7.0), so nothing was tuned again.
+- The plain held-out arm of the old code was run again on a copy of the old
+  index: all 300 decisions matched the stored results.
+- Timings of the two runs are not comparable: the laptop was loaded differently.
+- The LLM grader arm was not repeated.
+

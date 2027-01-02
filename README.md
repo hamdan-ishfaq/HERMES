@@ -192,6 +192,8 @@ What this shows:
 
 Limits: "correct" is a string match against reference answers, not a judge. The sources are Wikipedia paragraphs, not your documents. Timings are from one shared 12-thread laptop. The measurement uses one small model. Method, raw per-question results and the commands to repeat it are in [`backend/eval/crag/`](backend/eval/crag/README.md); full tables in [`results.md`](backend/eval/crag/results.md).
 
+**BM25 with IDF, measured afterwards.** The tables above were made before the sparse index had the IDF modifier. Repeated with it on the same 300 held-out questions, the app's retrieval barely moved: all gold passages were found for 159 of 190 answerable questions instead of 158 (paired interval 0 to +1.6 points), and multi-part stayed at 24 of 50. Keyword search on its own did improve (gold passages in its top 3: 135 to 145 of 190), but the dense half and the reranker already recovered almost all of those. So this is a correctness fix, not a measured quality gain. Details in [`results_idf.md`](backend/eval/crag/results_idf.md).
+
 A check of the finished answer against its evidence (the Self-RAG idea) is not implemented.
 
 ---
