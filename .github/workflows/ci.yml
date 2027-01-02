@@ -47,6 +47,11 @@ jobs:
           --health-timeout 5s
           --health-retries 5
 
+      qdrant:
+        image: qdrant/qdrant:v1.17.0
+        ports:
+          - 6333:6333
+
     env:
       DATABASE_URL: postgresql+asyncpg://hermes:hermes_pass@localhost:5432/hermes_db
       REDIS_URL: redis://localhost:6379
@@ -68,3 +73,6 @@ jobs:
       - name: Run tests
         # Integration tests (real Qdrant/Ollama) are excluded from CI.
         run: uv run pytest tests/ -v --tb=short -m "not integration"
+
+      - name: Check the collection upgrade on a real Qdrant server
+        run: uv run pytest tests/test_sparse_idf_server.py -v --tb=short
